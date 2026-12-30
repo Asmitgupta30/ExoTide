@@ -1,4 +1,4 @@
-# Module 2 — Rotational and Tidal Locking Analyser
+# Module 2  Rotational and Tidal Locking Analyser
 
 This module provides a complete analytical framework for determining whether an exoplanet is tidally locked, deriving its rotation state from first principles, detecting atmospheric super-rotation, and fitting the Rossiter-McLaughlin effect from Radial Velocity data using MCMC.
 
@@ -39,7 +39,7 @@ The key switches are:
 
 This is the most important practical distinction between the two modes.
 
-### Lightcurve Mode — Photometry from TESS/Kepler
+### Lightcurve Mode  Photometry from TESS/Kepler
 
 The stellar rotation period is extracted from brightness modulations caused by starspots rotating in and out of view. The data source is:
 
@@ -51,7 +51,7 @@ The stellar rotation period is extracted from brightness modulations caused by s
 
 This mode does NOT measure the planet's rotation directly. It measures the stellar rotation period P_rot and compares it to the orbital period P_orb. If P_rot ≈ P_orb, the system is in or approaching synchronous rotation.
 
-### MCMC Mode — Radial Velocity from Ground Spectrographs
+### MCMC Mode  Radial Velocity from Ground Spectrographs
 
 The Rossiter-McLaughlin effect requires time-resolved spectroscopic Radial Velocity measurements taken during a planetary transit. This data is NOT available from TESS. It requires ground-based high-resolution spectrographs.
 
@@ -80,7 +80,7 @@ NEID (NN-EXPLORE Exoplanet Investigations with Doppler spectroscopy):
 - Precision: approximately 0.3 m/s
 - Archive: https://neid.ipac.caltech.edu/
 
-### Transmission Spectra — Atmospheric Wind Detection
+### Transmission Spectra  Atmospheric Wind Detection
 
 To observationally prove super-rotation (atmospheric Doppler shift), high-resolution transmission spectroscopy is required:
 
@@ -217,11 +217,11 @@ A planet that is NOT tidally locked would show a much smaller and more symmetric
 
 All plots are saved to `output_plots/module2/`:
 
-- `tidal_sensitivity_heatmap.png` — Q-k2 grid showing locked/not-locked across plausible parameter space
-- `rm_anomaly.png` — Fitted Rossiter-McLaughlin RV profile with tidal state annotation
-- `rm_corner.png` — MCMC posterior corner plot for [v_sin_i, lambda]
-- `synthetic_unlocked_rv.png` — Synthetic RV time series showing the asymmetric ingress-egress signal
-- `synthetic_transmission_spectra.png` — Ingress vs. egress absorption line Doppler shift
+- `tidal_sensitivity_heatmap.png`  Q-k2 grid showing locked/not-locked across plausible parameter space
+- `rm_anomaly.png`  Fitted Rossiter-McLaughlin RV profile with tidal state annotation
+- `rm_corner.png`  MCMC posterior corner plot for [v_sin_i, lambda]
+- `synthetic_unlocked_rv.png`  Synthetic RV time series showing the asymmetric ingress-egress signal
+- `synthetic_transmission_spectra.png`  Ingress vs. egress absorption line Doppler shift
 
 ---
 
