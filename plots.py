@@ -89,10 +89,10 @@ def plot_rm_anomaly(t_rv, rv_data, rv_err, rv_model, rm_results,
     ax.set_ylabel("Radial Velocity Anomaly (km/s)", fontsize=12)
     ax.set_title(f"Rossiter-McLaughlin Effect: {target_name}",
                  fontsize=13, fontweight="bold")
-    ax.legend(frameon=True, edgecolor="black", loc="lower right")
+    ax.legend(frameon=True, edgecolor="black", loc="upper right")
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -161,47 +161,119 @@ def plot_transmission_spectra(spec_data, save_path=None):
 
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
 
 # ── 3. Tidal Sensitivity Heatmap ─────────────────────────────────────
-def plot_sensitivity_heatmap(sens_data, save_path=None):
+def _draw_sensitivity_heatmap(ax, sens_data, fontsize_label=12, fontsize_tick=11,
+                              fontsize_title=12, fontsize_cell=9, cb_fontsize=11):
     """
-    Heatmap of age/tau_sync over the Q–k2 parameter space.
-    Values > 1 (warm colours) indicate the planet is/was tidally locked.
+    Shared renderer for the Q-k2 tidal locking sensitivity grid.
+
+    Uses unclipped log10(Age / tau_sync):
+      - Mixed regimes (spanning 0): diverging RdYlGn centered at 0 + contour at Age/tau = 1
+      - Uniformly locked (all >= 0): sequential YlGn across actual [min, max]
+      - Uniformly free   (all <= 0): sequential YlOrRd_r across actual [min, max]
+    Annotates every cell and marks the fiducial (Q, k2) scenario.
     """
-    _set_style()
-    fig, ax = plt.subplots(figsize=(8, 5))
+    import matplotlib.colors as mcolors
 
-    grid    = np.log10(np.clip(sens_data["age_to_tau_grid"], 1e-3, 1e4))
-    Q_vals  = sens_data["Q_values"]
-    k2_vals = sens_data["k2_values"]
+    raw_grid = np.asarray(sens_data["age_to_tau_grid"], dtype=float)
+    log_grid = np.log10(np.maximum(raw_grid, 1e-30))
+    Q_vals   = list(sens_data["Q_values"])
+    k2_vals  = list(sens_data["k2_values"])
 
-    im = ax.imshow(grid, aspect="auto", origin="lower",
-                   cmap="RdYlGn", vmin=-3, vmax=3,
+    gmin = float(np.min(log_grid))
+    gmax = float(np.max(log_grid))
+    if np.isclose(gmin, gmax):
+        gmin -= 0.5
+        gmax += 0.5
+
+    if gmin < 0.0 < gmax:
+        cmap = mpl.cm.RdYlGn
+        norm = mcolors.TwoSlopeNorm(
+            vmin=min(gmin, -0.5), vcenter=0.0, vmax=max(gmax, 0.5)
+        )
+        subtitle = "Green = Locked  |  Red = Not Locked  |  Contour: Age = $\\tau_{\\rm sync}$"
+    elif gmin >= 0.0:
+        cmap = mpl.cm.YlGn
+        norm = mcolors.Normalize(vmin=gmin, vmax=gmax)
+        subtitle = (f"100% Locked Across Grid  "
+                    f"($\\log_{{10}}(\\mathrm{{Age}}/\\tau) \\in [{gmin:+.1f},\\,{gmax:+.1f}]$)")
+    else:
+        cmap = mpl.cm.YlOrRd_r
+        norm = mcolors.Normalize(vmin=gmin, vmax=gmax)
+        subtitle = (f"0% Locked Across Grid  "
+                    f"($\\log_{{10}}(\\mathrm{{Age}}/\\tau) \\in [{gmin:+.1f},\\,{gmax:+.1f}]$)")
+
+    im = ax.imshow(log_grid, aspect="auto", origin="lower",
+                   cmap=cmap, norm=norm,
                    extent=[-0.5, len(k2_vals)-0.5, -0.5, len(Q_vals)-0.5])
 
+    # Disable gridlines inside the image cells
+    ax.grid(False)
+
     cb = plt.colorbar(im, ax=ax)
-    cb.set_label("log$_{10}$(Age / $\\tau_{sync}$)", fontsize=11)
+    cb.set_label(r"$\log_{10}(\mathrm{Age} / \tau_{\rm sync})$", fontsize=cb_fontsize)
+    if gmin < 0.0 < gmax:
+        cb.ax.axhline(0.0, color="black", linewidth=1.5, linestyle="--")
+
+    # Contour at Age / tau_sync = 1 (log10 = 0) when mixed
+    if gmin < 0.0 < gmax:
+        ax.contour(np.arange(len(k2_vals)), np.arange(len(Q_vals)), log_grid,
+                   levels=[0.0], colors="black", linewidths=2.2, linestyles="--")
+
+    # Cell value annotations with auto-contrast text color
+    for i in range(len(Q_vals)):
+        for j in range(len(k2_vals)):
+            val = float(log_grid[i, j])
+            rgba = cmap(norm(val))
+            lum = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+            txt_clr = "white" if lum < 0.5 else "black"
+            ax.text(j, i, f"{val:+.1f}", ha="center", va="center",
+                    fontsize=fontsize_cell, color=txt_clr, fontweight="bold")
+
+    # Mark fiducial (Q, k2) cell with a clean outline box if known
+    fid_Q  = sens_data.get("fiducial_Q")
+    fid_k2 = sens_data.get("fiducial_k2")
+    if fid_Q is not None and fid_k2 is not None:
+        qi = int(np.argmin(np.abs(np.log10(np.asarray(Q_vals, float)) - np.log10(float(fid_Q)))))
+        kj = int(np.argmin(np.abs(np.asarray(k2_vals, float) - float(fid_k2))))
+        rect = mpl.patches.Rectangle(
+            (kj - 0.5, qi - 0.5), 1.0, 1.0,
+            fill=False, edgecolor="black", linewidth=2.6, linestyle="-", zorder=5
+        )
+        ax.add_patch(rect)
 
     ax.set_xticks(range(len(k2_vals)))
-    ax.set_xticklabels([f"{k:.2f}" for k in k2_vals])
+    ax.set_xticklabels([f"{k:.2f}" for k in k2_vals], fontsize=fontsize_tick)
     ax.set_yticks(range(len(Q_vals)))
-    ax.set_yticklabels([f"{int(q)}" for q in Q_vals])
-    ax.set_xlabel("Love number $k_2$", fontsize=12)
-    ax.set_ylabel("Tidal dissipation factor $Q$", fontsize=12)
-    ax.set_title("Tidal Locking Sensitivity Grid\n"
-                 "Green = Locked  |  Red = Not Yet Locked",
-                 fontsize=12, fontweight="bold")
+    ax.set_yticklabels([f"{int(q)}" if q < 1e4 else f"$10^{{{int(round(np.log10(q)))}}}$"
+                        for q in Q_vals], fontsize=fontsize_tick)
+    ax.set_xlabel("Love number $k_2$", fontsize=fontsize_label)
+    ax.set_ylabel("Tidal dissipation factor $Q$", fontsize=fontsize_label)
+    ax.set_title(f"Tidal Locking Sensitivity Grid\n{subtitle}",
+                 fontsize=fontsize_title, fontweight="bold")
+    return im
 
-    ax.axhline(y=np.searchsorted(Q_vals, 100) - 0.5,
-               color="black", linestyle="--", alpha=0.4, linewidth=0.8)
 
+def plot_sensitivity_heatmap(sens_data, save_path=None):
+    """
+    Heatmap of log10(age/tau_sync) over the Q-k2 parameter space.
+    Adapts colormap dynamically when uniformly locked/unlocked and
+    annotates every cell.
+    """
+    _set_style()
+    fig, ax = plt.subplots(figsize=(8.5, 5.5))
+    _draw_sensitivity_heatmap(
+        ax, sens_data, fontsize_label=12, fontsize_tick=11,
+        fontsize_title=12, fontsize_cell=9.5, cb_fontsize=11
+    )
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -237,28 +309,44 @@ def plot_synthetic_rv(rv_data, save_path=None):
     ax.axhline(0, color="gray", linestyle=":", alpha=0.5)
     ax.axvline(0, color="gray", linestyle="--", alpha=0.5, label="Mid-transit")
 
-    ax.annotate(f"Ingress: v={rv_data['v_ingress']:+.1f} km/s\n(REDSHIFT)",
-                xy=(np.mean(t_in), 0.6), fontsize=9, color="firebrick",
-                ha="center", style="italic")
-    ax.annotate(f"Egress: v={rv_data['v_egress']:+.1f} km/s\n(BLUESHIFT)",
-                xy=(np.mean(t_eg), -0.9), fontsize=9, color="steelblue",
-                ha="center", style="italic")
-
-    ax.set_xlabel("Time from Mid-Transit (hours)", fontsize=12)
-    ax.set_ylabel("Radial Velocity Anomaly (km/s)", fontsize=12)
     is_locked = rv_data.get("is_locked", False)
+    y_max = float(max(np.max(rv + err), np.max(rv_true)))
+    y_min = float(min(np.min(rv - err), np.min(rv_true)))
+    y_span = max(y_max - y_min, 0.5)
+    ax.set_ylim(y_min - 0.25 * y_span, y_max + 0.28 * y_span)
+    bbox_kw = dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="none", alpha=0.82)
+
     if is_locked:
+        ax.annotate(f"Ingress RM (+RV)\nAtm wind: {rv_data['v_ingress']:+.2f} km/s",
+                    xy=(np.mean(t_in), y_max + 0.08 * y_span),
+                    fontsize=9, color="firebrick", ha="center", va="bottom",
+                    style="italic", bbox=bbox_kw)
+        ax.annotate(f"Egress RM (-RV)\nAtm wind: {rv_data['v_egress']:+.2f} km/s",
+                    xy=(np.mean(t_eg), y_min - 0.08 * y_span),
+                    fontsize=9, color="steelblue", ha="center", va="top",
+                    style="italic", bbox=bbox_kw)
         ax.set_title("Synthetic Tidally Locked Planet — RM Effect (Symmetric)\n"
                      "(No net atmospheric Doppler shift: co-rotating atmosphere)",
                      fontsize=11, fontweight="bold")
     else:
+        ax.annotate(f"Ingress: wind={rv_data['v_ingress']:+.1f} km/s\n(Morning REDSHIFT)",
+                    xy=(np.mean(t_in), y_max + 0.08 * y_span),
+                    fontsize=9, color="firebrick", ha="center", va="bottom",
+                    style="italic", bbox=bbox_kw)
+        ax.annotate(f"Egress: wind={rv_data['v_egress']:+.1f} km/s\n(Evening BLUESHIFT)",
+                    xy=(np.mean(t_eg), y_min - 0.08 * y_span),
+                    fontsize=9, color="steelblue", ha="center", va="top",
+                    style="italic", bbox=bbox_kw)
         ax.set_title("Synthetic Non-Tidally-Locked Planet — Atmospheric Super-Rotation\n"
                      "(Ingress Redshift + Egress Blueshift = Super-Rotating Equatorial Jet)",
                      fontsize=11, fontweight="bold")
-    ax.legend(frameon=True, edgecolor="black", fontsize=9)
+
+    ax.set_xlabel("Time from Mid-Transit (hours)", fontsize=12)
+    ax.set_ylabel("Radial Velocity Anomaly (km/s)", fontsize=12)
+    ax.legend(frameon=True, edgecolor="black", fontsize=9, loc="upper right")
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -285,7 +373,7 @@ def plot_rm_corner(samples, save_path=None):
     fig.suptitle("RM Effect MCMC Posteriors ($v\\,\\sin i$ and $\\lambda$)",
                  fontsize=12, fontweight="bold", y=1.02)
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -318,7 +406,7 @@ def plot_tidal_evolution(a_range, tau_by_type, sys_age, planet_a, save_path=None
     ax.legend(frameon=True, edgecolor="black", fontsize=14, loc="upper left")
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -344,7 +432,7 @@ def plot_pseudo_sync_ecc(ecc_range, ps_ratios, planet_ecc, save_path=None):
     ax.legend(frameon=True, edgecolor="black", fontsize=14, loc="upper left")
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -411,26 +499,16 @@ def plot_sensitivity_dashboard(sens, save_path=None):
     ax.set_ylabel(r"$\omega_{ps} / n$", fontsize=18)
     ax.set_title("Pseudo-synchronous Rate", fontsize=20, fontweight="bold")
 
-    # Panel 6: Q-k2 Heatmap
+    # Panel 6: Q-k2 Heatmap (uses shared dynamic-range annotated renderer)
     ax = axes[1, 2]
-    grid = np.log10(np.clip(sens["sens_grid"]["age_to_tau_grid"], 1e-3, 1e4))
-    Q_vals = sens["sens_grid"]["Q_values"]
-    k2_vals = sens["sens_grid"]["k2_values"]
-    im = ax.imshow(grid, aspect="auto", origin="lower", cmap="RdYlGn", vmin=-3, vmax=3,
-                   extent=[-0.5, len(k2_vals)-0.5, -0.5, len(Q_vals)-0.5])
-    cb = plt.colorbar(im, ax=ax)
-    cb.set_label(r"$\log_{10}(\mathrm{Age} / \tau_{sync})$", fontsize=16)
-    ax.set_xticks(range(len(k2_vals)))
-    ax.set_xticklabels([f"{k:.2f}" for k in k2_vals])
-    ax.set_yticks(range(len(Q_vals)))
-    ax.set_yticklabels([f"{int(q)}" for q in Q_vals])
-    ax.set_xlabel(r"Love number $k_2$", fontsize=18)
-    ax.set_ylabel(r"Tidal Dissipation $Q$", fontsize=18)
-    ax.set_title("Q-$k_2$ Locking Grid", fontsize=20, fontweight="bold")
+    _draw_sensitivity_heatmap(
+        ax, sens["sens_grid"], fontsize_label=16, fontsize_tick=13,
+        fontsize_title=16, fontsize_cell=11, cb_fontsize=15
+    )
 
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=160, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -465,7 +543,6 @@ def plot_batch_locking_map(df, boundary=None, save_path=None):
         if len(sub) == 0:
             continue
         log_rat = sub["log10_age_to_tau"].values.astype(float)
-        colors  = cmap(norm(log_rat))
         sc = ax.scatter(
             sub["a_AU"], sub["R_planet_Rearth"],
             c=log_rat, cmap=cmap, norm=norm,
@@ -473,38 +550,49 @@ def plot_batch_locking_map(df, boundary=None, save_path=None):
             label=ptype.replace("_", " ").title(), zorder=4, alpha=0.9
         )
 
-    # Labels for notable planets
-    notable = {"HD 219134 b", "HD 75732 e", "HD 39091 c",
-               "HD 217987 b", "HD 95735 b", "HD 115617 b"}
+    # Labels for notable planets with custom non-overlapping offsets
+    notable_offsets = {
+        "HD 75732 e":  (0, 26),
+        "HD 219134 b": (-14, -28),
+        "HD 115617 b": (-28, 36),
+        "HD 39091 c":  (28, -32),
+        "HD 217987 b": (24, 52),
+        "HD 95735 b":  (34, -4),
+    }
     if "planet_name" in df.columns:
         for _, row in df.iterrows():
-            if row["planet_name"] in notable:
+            pn = row["planet_name"]
+            if pn in notable_offsets:
+                dx, dy = notable_offsets[pn]
                 ax.annotate(
-                    row["planet_name"],
+                    pn,
                     (row["a_AU"], row["R_planet_Rearth"]),
-                    textcoords="offset points", xytext=(6, 4),
-                    fontsize=9, color="black",
+                    textcoords="offset points", xytext=(dx, dy),
+                    fontsize=8.5, color="black",
+                    ha="center" if dx == 0 else ("left" if dx > 0 else "right"),
                     arrowprops=dict(arrowstyle="-", color="gray", lw=0.7)
                 )
 
-    # Empirical locking boundary
+    # Empirical locking boundary (safe x-bounds on log axis)
     if boundary and boundary.get("a_star_AU") is not None:
+        b_label = boundary.get("label", "Empirical locking boundary")
         ax.plot(boundary["a_star_AU"], boundary["R_range"],
                 color="black", linewidth=2.5, linestyle="--",
-                label="Empirical locking boundary", zorder=5)
-        # Fill locked / not-locked regions
-        ax.fill_betweenx(boundary["R_range"], 0, boundary["a_star_AU"],
-                         alpha=0.06, color="green", label="Locked region")
-        ax.fill_betweenx(boundary["R_range"], boundary["a_star_AU"], 10,
-                         alpha=0.06, color="red",   label="Not-locked region")
+                label=b_label, zorder=5)
+        ax.fill_betweenx(boundary["R_range"], 5e-3, boundary["a_star_AU"],
+                         alpha=0.07, color="green", label="Locked region (rocky)")
+        ax.fill_betweenx(boundary["R_range"], boundary["a_star_AU"], 15.0,
+                         alpha=0.07, color="red",   label="Not-locked region (rocky)")
 
     cb = plt.colorbar(
         mpl.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax
     )
     cb.set_label(r"$\log_{10}(\mathrm{Age}\,/\,\tau_{\rm sync})$", fontsize=16)
     cb.ax.axhline(0, color="black", linewidth=1.5, linestyle="--")
-    cb.ax.text(1.05, 0.02, "Locked →", transform=cb.ax.transAxes,
-               fontsize=9, color="darkgreen", rotation=90)
+    cb.ax.text(1.12, 0.96, "Locked ↑", transform=cb.ax.transAxes,
+               fontsize=9, color="darkgreen", rotation=90, va="top", fontweight="bold")
+    cb.ax.text(1.12, 0.04, "Free ↓", transform=cb.ax.transAxes,
+               fontsize=9, color="darkred", rotation=90, va="bottom", fontweight="bold")
 
     ax.set_xscale("log")
     ax.set_xlabel("Semi-major Axis $a$ (AU)", fontsize=18)
@@ -513,11 +601,12 @@ def plot_batch_locking_map(df, boundary=None, save_path=None):
                  r"(Green = Locked  |  Red = Not Locked  |  Dashed = Empirical Boundary)",
                  fontsize=16, fontweight="bold")
     ax.set_xlim(5e-3, 15)
-    ax.set_ylim(0.3, 5.5)
-    ax.legend(frameon=True, edgecolor="black", fontsize=12, loc="upper left")
+    max_r = float(df["R_planet_Rearth"].max()) if len(df) else 15.0
+    ax.set_ylim(0.3, max(16.0, max_r * 1.12))
+    ax.legend(frameon=True, edgecolor="black", fontsize=11, loc="upper left")
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -549,8 +638,10 @@ def plot_empirical_fit(fit_a, fit_R, save_path=None):
         ax.plot(fit_x, fit_y, color="black", linewidth=2.5,
                 label=rf"Empirical: $\alpha={fit_a['alpha']:.2f}\pm{fit_a['alpha_err']:.2f}$")
 
-        # Theoretical Gladman slope (alpha = -6)
-        fit_y_th = fit_a["log_A"] + (-6.0) * fit_x
+        # Theoretical Gladman slope (alpha = -6) anchored at sample median
+        med_x = float(np.median(log_a))
+        med_y = float(np.median(log_rat))
+        fit_y_th = med_y + (-6.0) * (fit_x - med_x)
         ax.plot(fit_x, fit_y_th, color="steelblue", linewidth=2.0,
                 linestyle="--", label=r"Theory (Gladman 1996): $\alpha=-6$")
 
@@ -558,14 +649,14 @@ def plot_empirical_fit(fit_a, fit_R, save_path=None):
         ax.set_xlabel(r"$\log_{10}(a\,/\,\mathrm{AU})$", fontsize=18)
         ax.set_ylabel(r"$\log_{10}(\mathrm{Age}\,/\,\tau_{\rm sync})$", fontsize=18)
         ax.set_title("Locking Ratio vs. Orbital Distance", fontsize=16, fontweight="bold")
-        ax.legend(fontsize=12)
-        ax.text(0.03, 0.97,
+        ax.legend(fontsize=11, loc="upper right")
+        ax.text(0.03, 0.04,
                 f"$r_{{\\rm Pearson}}={fit_a['r_pearson']:.2f}$\n"
                 f"$r_{{\\rm Spearman}}={fit_a['r_spearman']:.2f}$",
                 transform=ax.transAxes, fontsize=11,
-                verticalalignment="top",
+                verticalalignment="bottom",
                 bbox=dict(boxstyle="round", facecolor="white",
-                          edgecolor="black", alpha=0.85))
+                          edgecolor="black", alpha=0.9))
 
     # ── Panel 2: vs radius ───────────────────────────────────────────
     ax = axes[1]
@@ -582,7 +673,9 @@ def plot_empirical_fit(fit_a, fit_R, save_path=None):
         ax.plot(fit_x, fit_y, color="black", linewidth=2.5,
                 label=rf"Empirical: $\beta={fit_R['beta']:.2f}\pm{fit_R['beta_err']:.2f}$")
 
-        fit_y_th = fit_R["log_B"] + 3.0 * fit_x
+        med_x_r = float(np.median(log_R))
+        med_y_r = float(np.median(log_rat))
+        fit_y_th = med_y_r + 3.0 * (fit_x - med_x_r)
         ax.plot(fit_x, fit_y_th, color="saddlebrown", linewidth=2.0,
                 linestyle="--", label=r"Theory (Gladman 1996): $\beta=+3$")
 
@@ -590,18 +683,18 @@ def plot_empirical_fit(fit_a, fit_R, save_path=None):
         ax.set_xlabel(r"$\log_{10}(R_p\,/\,R_\oplus)$", fontsize=18)
         ax.set_ylabel(r"$\log_{10}(\mathrm{Age}\,/\,\tau_{\rm sync})$", fontsize=18)
         ax.set_title("Locking Ratio vs. Planet Radius", fontsize=16, fontweight="bold")
-        ax.legend(fontsize=12)
-        ax.text(0.03, 0.97,
+        ax.legend(fontsize=11, loc="lower left")
+        ax.text(0.97, 0.96,
                 f"$r_{{\\rm Pearson}}={fit_R['r_pearson']:.2f}$\n"
                 f"$r_{{\\rm Spearman}}={fit_R['r_spearman']:.2f}$",
                 transform=ax.transAxes, fontsize=11,
-                verticalalignment="top",
+                horizontalalignment="right", verticalalignment="top",
                 bbox=dict(boxstyle="round", facecolor="white",
-                          edgecolor="black", alpha=0.85))
+                          edgecolor="black", alpha=0.9))
 
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -665,7 +758,7 @@ def plot_wind_signature_population(df, save_path=None):
 
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -691,8 +784,6 @@ def plot_locked_unlocked_comparison(comparison_dict, save_path=None):
         params = data["params"]
         is_lk  = key == "locked"
         lk_str = "TIDALLY LOCKED" if is_lk else "FREE ROTATOR"
-        clr_in = "steelblue"   if is_lk else "firebrick"
-        clr_eg = "steelblue"   if is_lk else "steelblue"
 
         # ── RV anomaly ───────────────────────────────────────────────
         ax = axes[0, col]
@@ -745,7 +836,7 @@ def plot_locked_unlocked_comparison(comparison_dict, save_path=None):
                  fontsize=15, fontweight="bold", y=1.01)
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -783,7 +874,7 @@ def plot_rm_corner_extended(samples, save_path=None):
         fontsize=11, fontweight="bold", y=1.02
     )
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=220, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -808,7 +899,8 @@ def plot_rv_anomaly_gallery(rv_dir, planet_names, save_path=None,
     # Collect existing PNG paths in the order of planet_names
     pngs = []
     for pname in planet_names:
-        fn = os.path.join(rv_dir, f"{pname.replace(' ','_')}_rv.png")
+        safe = pname.replace(" ", "_").replace("/", "-")
+        fn = os.path.join(rv_dir, f"{safe}_rv.png")
         if os.path.exists(fn):
             pngs.append((pname, fn))
 
@@ -870,7 +962,7 @@ def plot_doppler_decomposition(df, save_path=None):
     df_plot = df_plot.sort_values("dv_total_kms", ascending=True)
 
     n   = len(df_plot)
-    fig, ax = plt.subplots(figsize=(11, max(6, n * 0.38)))
+    fig, ax = plt.subplots(figsize=(11, max(6, n * 0.28)))
 
     y_pos  = np.arange(n)
     labels = df_plot["planet_name"].tolist()
@@ -879,7 +971,6 @@ def plot_doppler_decomposition(df, save_path=None):
     locked = df_plot["is_locked"].values
 
     # Stacked bars
-    hatch_rot = ["//" if lk else "" for lk in locked]
     bars1 = ax.barh(y_pos, dv_rot, color="steelblue", alpha=0.85,
                     label=r"$\Delta v_\mathrm{rot}$ (axial spin excess)")
     bars2 = ax.barh(y_pos, dv_sup, left=dv_rot, color="darkorange", alpha=0.85,
@@ -904,20 +995,30 @@ def plot_doppler_decomposition(df, save_path=None):
                  "Hatched = tidally locked (rotation excess $\\approx 0$); "
                  "Solid = free rotator",
                  fontsize=12, fontweight="bold")
-    ax.legend(fontsize=9, loc="lower right")
+    from matplotlib.patches import Patch
+    from matplotlib.lines import Line2D
+    leg_handles = [
+        Patch(facecolor="steelblue", alpha=0.85, label=r"$\Delta v_\mathrm{rot}$ (axial spin excess)"),
+        Patch(facecolor="darkorange", alpha=0.85, label=r"$\Delta v_\mathrm{super}$ (atmospheric jet)"),
+        Patch(facecolor="steelblue", edgecolor="navy", hatch="///", alpha=0.85, label="Tidally locked"),
+        Line2D([0], [0], color="gray", linestyle="--", lw=1.2, label="Threshold 0.1 km/s"),
+        Line2D([0], [0], color="gray", linestyle=":", lw=1.2, label="Threshold 1.0 km/s (ELT limit)"),
+    ]
+    ax.legend(handles=leg_handles, fontsize=9, loc="lower right")
     ax.set_xlim(left=0)
 
     # Annotate dominant effect for top 5
     top5 = df_plot.nlargest(5, "dv_total_kms")
-    for _, row in top5.iterrows():
-        idx = labels.index(row["planet_name"])
+    x_pad = max(float(df_plot["dv_total_kms"].max()) * 0.015, 0.05) if len(df_plot) else 0.05
+    for idx_row, row in top5.iterrows():
+        pos_i = int(np.where(df_plot.index.values == idx_row)[0][0])
         dom = "ROT" if row["dv_rot_excess_kms"] > row["dv_super_kms"] else "JET"
-        ax.text(row["dv_total_kms"] + 0.02, idx, dom,
+        ax.text(row["dv_total_kms"] + x_pad, pos_i, dom,
                 va="center", fontsize=7, color="black", fontweight="bold")
 
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=150, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig
 
@@ -951,7 +1052,11 @@ def plot_detection_feasibility(df_feas, df_batch=None, save_path=None):
     cb.set_label(r"$\log_{10}$(N transits needed)", fontsize=11)
 
     # N_transit contour lines: Dv = N_sigma * sigma_v / sqrt(N_tr)
-    sv_range = np.logspace(np.log10(1e-5), np.log10(1e-2), 100)
+    sv_vals = df_feas["sigma_v_kms"].values.astype(float)
+    sv_pos  = sv_vals[sv_vals > 0]
+    sv_lo   = max(float(sv_pos.min()) * 0.5, 1e-5) if len(sv_pos) else 1e-3
+    sv_hi   = float(sv_pos.max()) * 1.5 if len(sv_pos) else 10.0
+    sv_range = np.logspace(np.log10(sv_lo), np.log10(sv_hi), 100)
     for N, ls in [(1, ":"), (5, "--"), (20, "-")]:
         dv_contour = 5.0 * sv_range / np.sqrt(N)
         ax.plot(sv_range, dv_contour, linestyle=ls, color="black",
@@ -984,28 +1089,39 @@ def plot_detection_feasibility(df_feas, df_batch=None, save_path=None):
     bars = ax.barh(y_pos, top20["dv_total_kms"].values,
                    color=colors, alpha=0.85, edgecolor="black", linewidth=0.5)
 
-    # Annotate N_transits
+    # Annotate N_transits (and SNR per transit if available)
+    x_pad_f = max(float(top20["dv_total_kms"].max()) * 0.015, 0.02) if len(top20) else 0.02
     for bar, (_, row) in zip(bars, top20.iterrows()):
         w = bar.get_width()
-        ax.text(w + 0.005, bar.get_y() + bar.get_height()/2,
-                f"N={int(row['N_transits_needed'])}",
+        snr_txt = f" (SNR={row['snr_per_transit']:.0f})" if "snr_per_transit" in row else ""
+        ax.text(w + x_pad_f, bar.get_y() + bar.get_height()/2,
+                f"N={int(row['N_transits_needed'])}{snr_txt}",
                 va="center", fontsize=7)
 
     ax.set_yticks(y_pos)
     ax.set_yticklabels(top20["planet_name"].tolist(), fontsize=8)
+    ax.invert_yaxis()  # Rank 1 at top
+    ax.set_xlim(right=float(top20["dv_total_kms"].max()) * 1.24 if len(top20) else 10.0)
     ax.set_xlabel(r"$\Delta v_\mathrm{total}$ (km/s)", fontsize=12)
     ax.set_title("Top 20 Priority Targets for Spin-State Detection\n"
-                 r"Red = free rotator, Blue = locked",
+                 r"Ranked by exact single-transit SNR (Rank 1 at top)",
                  fontsize=12, fontweight="bold")
     ax.axvline(0.1, color="gray", linestyle="--", alpha=0.6,
                label="0.1 km/s (ELT threshold)")
-    ax.legend(fontsize=9)
+    from matplotlib.patches import Patch
+    handles, labels = ax.get_legend_handles_labels()
+    handles.extend([
+        Patch(facecolor="firebrick", edgecolor="black", alpha=0.85, label="Free rotator"),
+        Patch(facecolor="steelblue", edgecolor="black", alpha=0.85, label="Tidally locked"),
+    ])
+    ax.legend(handles=handles, fontsize=8.5, loc="upper center",
+              bbox_to_anchor=(0.5, -0.14), ncol=3, frameon=True, edgecolor="black")
 
     fig.suptitle(f"HWO Spin-State Detection Feasibility  "
                  f"({df_feas['instrument'].iloc[0] if len(df_feas) else 'HWO 6m'})",
                  fontsize=14, fontweight="bold")
     plt.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=500, bbox_inches="tight", facecolor="white")
+        fig.savefig(save_path, dpi=200, bbox_inches="tight", facecolor="white")
         print(f"  Saved: {save_path}")
     return fig

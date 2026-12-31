@@ -79,11 +79,18 @@ C_KMS     = 2.998e5     # km/s
 H_PLANCK  = 6.626e-34   # J s
 K_BOLTZ   = 1.381e-23   # J/K
 AU_PC     = 206265.0    # AU per parsec
+M_PROTON  = 1.673e-27   # kg
+G_GRAV    = 6.674e-11   # m^3 / (kg s^2)
+M_EARTH_KG = 5.972e24   # kg
+R_EARTH_M  = 6.371e6    # m
+R_SUN_M    = 6.957e8    # m
+AU_M       = 1.496e11   # m
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 def stellar_flux_photons(Teff_K, distance_pc, diameter_m, wavelength_um,
-                          throughput, transit_duration_hr):
+                          throughput, transit_duration_hr,
+                          resolving_power=100_000):
     """
     Estimate photon count per resolution element during one transit.
 
@@ -93,33 +100,35 @@ def stellar_flux_photons(Teff_K, distance_pc, diameter_m, wavelength_um,
 
     Parameters
     ----------
-    Teff_K            : float   Stellar effective temperature (K)
-    distance_pc       : float   Distance to the star (parsec)
-    diameter_m        : float   Telescope primary diameter (m)
-    wavelength_um     : float   Observing wavelength (micron)
-    throughput        : float   System throughput (0-1)
-    transit_duration_hr: float  Transit duration (hours)
+    Teff_K             : float   Stellar effective temperature (K)
+    distance_pc        : float   Distance to the star (parsec)
+    diameter_m         : float   Telescope primary diameter (m)
+    wavelength_um      : float   Observing wavelength (micron)
+    throughput         : float   System throughput (0-1)
+    transit_duration_hr: float   Transit duration (hours)
+    resolving_power    : float   Spectral resolving power R = lam / d_lam
 
     Returns
     -------
     float  Number of photons collected per resolution element during transit
     """
+    c_ms      = C_KMS * 1e3              # speed of light in m/s
     lam_m     = wavelength_um * 1e-6     # wavelength in metres
-    lam_hz    = C_KMS * 1e3 / lam_m     # frequency (Hz)
-    delta_lam = lam_m / 100_000         # width of one resolution element (R=1e5)
-    delta_hz  = C_KMS * 1e3 * delta_lam / lam_m**2
+    lam_hz    = c_ms / lam_m             # frequency (Hz)
+    delta_lam = lam_m / resolving_power  # width of one resolution element
+    delta_hz  = c_ms * delta_lam / lam_m**2
 
-    # Planck function  B_nu (W / m^2 / Hz / sr)
-    x       = H_PLANCK * lam_hz / (K_BOLTZ * Teff_K)
-    B_nu    = (2.0 * H_PLANCK * lam_hz**3 / C_KMS**3 / 1e9) / (np.exp(x) - 1.0)
+    # Planck function  B_nu (W / m^2 / Hz / sr) = (2 h nu^3 / c^2) / (e^(h nu / kT) - 1)
+    x       = np.clip(H_PLANCK * lam_hz / (K_BOLTZ * max(Teff_K, 100.0)), 1e-6, 700.0)
+    B_nu    = (2.0 * H_PLANCK * lam_hz**3 / c_ms**2) / np.expm1(x)
     # Solid angle of stellar disk (approximate using main-sequence R-M relation)
-    R_star_Rsun = (Teff_K / 5778.0) ** 1.5     # very rough
+    R_star_Rsun = (Teff_K / 5778.0) ** 1.5
     R_star_m    = R_star_Rsun * 6.957e8
     d_m         = distance_pc * 3.086e16
-    omega_star  = np.pi * (R_star_m / d_m)**2   # sr
+    omega_star  = np.pi * (R_star_m / d_m)**2   # sr (already includes pi for Lambertian disk flux)
 
-    # Flux density at telescope (W / m^2 / Hz)
-    F_nu = B_nu * omega_star * np.pi     # integrate over stellar disk (pi sr factor)
+    # Flux density at telescope (W / m^2 / Hz): F_nu = pi * B_nu * (R_*/d)^2 = B_nu * omega_star
+    F_nu = B_nu * omega_star
 
     # Photons per res-element during transit
     A_tel       = np.pi * (diameter_m / 2.0)**2
@@ -130,20 +139,41 @@ def stellar_flux_photons(Teff_K, distance_pc, diameter_m, wavelength_um,
     return max(float(N_photons), 1.0)
 
 
-def sigma_v(instrument_key, n_photons, R_planet_Rearth):
+def atmospheric_transit_depth(R_planet_Rearth, M_planet_Mearth, M_star_Msun,
+                              T_eq_K, n_scale_heights=5.0):
     """
-    Doppler velocity precision for one transit.
+    Estimate the atmospheric transmission signal contrast delta_atm:
 
-    sigma_v = (c/R) / (sqrt(N_lines) * SNR)
+        delta_atm = 2 * R_p * (N_H * H) / R_*^2
 
-    SNR = sqrt(N_photons_per_reselem)
-    N_lines depends on planet type (rocky vs giant)
+    where H = k_B * T_eq / (mu * g) is the atmospheric scale height,
+    g = G * M_p / R_p^2, and mu is the mean molecular weight (28 m_p for
+    rocky secondary atmospheres, 2.3 m_p for H2/He-dominated atmospheres).
+    """
+    R_p = R_planet_Rearth * R_EARTH_M
+    M_p = max(M_planet_Mearth, 0.05) * M_EARTH_KG
+    R_s = (M_star_Msun ** 0.80) * R_SUN_M
+    g   = G_GRAV * M_p / (R_p ** 2)
+    mu  = (28.0 if R_planet_Rearth < 2.0 else 2.3) * M_PROTON
+    H   = K_BOLTZ * max(T_eq_K, 50.0) / (mu * g)
+    delta_atm = (2.0 * R_p * n_scale_heights * H) / (R_s ** 2)
+    return float(max(delta_atm, 1e-8))
+
+
+def sigma_v(instrument_key, n_photons, R_planet_Rearth, delta_atm=1e-4):
+    """
+    Doppler velocity precision for one transit in transmission spectroscopy.
+
+    sigma_v = (c/R) / (sqrt(N_lines) * SNR_atm)
+
+    where SNR_atm = delta_atm * sqrt(N_photons_per_reselem) accounts for the
+    planetary atmospheric annulus contrast relative to the stellar continuum.
     """
     inst    = INSTRUMENTS[instrument_key]
     R       = inst["resolving_power"]
     n_lines = inst["n_lines_rocky"] if R_planet_Rearth < 5.0 else inst["n_lines_giant"]
-    snr     = np.sqrt(max(n_photons, 1.0))
-    return C_KMS / (R * np.sqrt(n_lines) * snr)
+    snr_atm = max(delta_atm * np.sqrt(max(n_photons, 1.0)), 1e-12)
+    return float(C_KMS / (R * np.sqrt(n_lines) * snr_atm))
 
 
 def transits_needed(dv_total_kms, sigma_v_per_transit, detection_sigma=5.0):
@@ -153,7 +183,7 @@ def transits_needed(dv_total_kms, sigma_v_per_transit, detection_sigma=5.0):
     sigma_v improves as 1/sqrt(N_transits), so:
         N_transits = (detection_sigma * sigma_v_per_transit / dv_total)^2
 
-    Capped at 200 to flag "impractical".
+    Capped at 999 to flag "impractical".
     """
     if dv_total_kms <= 0.0:
         return 999
@@ -249,10 +279,15 @@ class DetectionFeasibilityAnalyser:
             P_days  = float(row.get("P_orb_days", 365.0))
             R_p     = float(row.get("R_planet_Rearth", 1.0))
             M_s     = float(row.get("M_star_Msun", 1.0))
-            Teff    = float(row.get("Teff_K", 5778.0))
-            dv      = float(row.get("dv_total_kms", 0.0))
-            d_pc    = float(row.get("distance_pc",
-                                    self.estimate_distance_pc(M_s, Teff)))
+            Teff_raw = row.get("Teff_K", 5778.0)
+            Teff     = 5778.0 if (Teff_raw is None or not np.isfinite(float(Teff_raw))) else float(Teff_raw)
+            dv       = float(row.get("dv_total_kms", 0.0))
+            dist_raw = row.get("distance_pc", None)
+            d_pc     = (
+                float(dist_raw)
+                if (dist_raw is not None and np.isfinite(float(dist_raw)))
+                else self.estimate_distance_pc(M_s, Teff)
+            )
 
             T_tr_hr = self.transit_duration_hr(a, P_days, M_s, R_p)
 
@@ -261,19 +296,39 @@ class DetectionFeasibilityAnalyser:
                 inst["diameter_m"],
                 inst["wavelength_um"],
                 inst["throughput"],
-                T_tr_hr
+                T_tr_hr,
+                resolving_power=inst["resolving_power"],
             )
 
-            sv      = sigma_v(instrument, N_ph, R_p)
-            N_tr    = transits_needed(dv, sv, detection_sigma)
-            score   = 1.0 / max(N_tr, 1)
+            teq_raw = row.get("T_eq_K", None)
+            if teq_raw is not None and np.isfinite(float(teq_raw)):
+                T_eq = float(teq_raw)
+            else:
+                R_s_m = (M_s ** 0.80) * R_SUN_M
+                T_eq = Teff * np.sqrt(R_s_m / (2.0 * a * AU_M)) * (0.7 ** 0.25)
+
+            mp_raw = row.get("M_planet_Mearth", None)
+            M_p_e  = float(mp_raw) if (mp_raw is not None and np.isfinite(float(mp_raw))) else (R_p ** 2.0)
+
+            d_atm    = atmospheric_transit_depth(R_p, M_p_e, M_s, T_eq)
+            sv       = sigma_v(instrument, N_ph, R_p, delta_atm=d_atm)
+            N_tr     = transits_needed(dv, sv, detection_sigma)
+            snr_1tr  = dv / max(sv, 1e-12) if dv > 0.0 else 0.0
+            n_exact  = (detection_sigma / snr_1tr) ** 2 if snr_1tr > 0.0 else float("inf")
+            score    = 1.0 / max(n_exact, 1e-6) if np.isfinite(n_exact) else 0.0
+            R_s_m    = (M_s ** 0.80) * R_SUN_M
+            p_tr_pct = float(min(100.0 * R_s_m / max(a * AU_M, 1.0), 100.0))
 
             records.append({
                 "planet_name":        pname,
                 "dv_total_kms":       round(dv, 4),
                 "T_transit_hr":       round(T_tr_hr, 3),
+                "transit_prob_pct":   round(p_tr_pct, 3),
                 "N_photons_transit":  int(N_ph),
+                "delta_atm":          round(d_atm, 7),
                 "sigma_v_kms":        round(sv, 5),
+                "snr_per_transit":    round(float(snr_1tr), 3),
+                "N_transits_exact":   round(float(n_exact), 4) if np.isfinite(n_exact) else 999.0,
                 "N_transits_needed":  N_tr,
                 "feasible_10":        N_tr <= 10,
                 "priority_score":     round(score, 5),
@@ -291,18 +346,20 @@ class DetectionFeasibilityAnalyser:
     @staticmethod
     def print_priority_table(df_feas, top_n=20):
         """Print the top-N planets as a formatted priority table."""
-        print("\n" + "="*78)
+        print("\n" + "="*94)
         print("  DETECTION FEASIBILITY RANKING  (top {})".format(top_n))
-        print("="*78)
-        print(f"  {'Rank':<5} {'Planet':<22} {'Dv (km/s)':<12} "
-              f"{'sigma_v':<12} {'N_transits':<12} {'Feasible?'}")
-        print("-"*78)
+        print("="*94)
+        print(f"  {'Rank':<5} {'Planet':<18} {'Dv (km/s)':<10} "
+              f"{'sigma_v':<10} {'SNR/tr':<9} {'P_tr%':<8} {'N_tr':<7} {'Feasible?'}")
+        print("-"*94)
         for _, row in df_feas.head(top_n).iterrows():
             feas = "YES" if row["feasible_10"] else "no"
             print(f"  {int(row['priority_rank']):<5} "
-                  f"{str(row['planet_name']):<22} "
-                  f"{row['dv_total_kms']:<12.4f} "
-                  f"{row['sigma_v_kms']:<12.5f} "
-                  f"{int(row['N_transits_needed']):<12} "
+                  f"{str(row['planet_name']):<18} "
+                  f"{row['dv_total_kms']:<10.3f} "
+                  f"{row['sigma_v_kms']:<10.4f} "
+                  f"{row.get('snr_per_transit', 0.0):<9.2f} "
+                  f"{row.get('transit_prob_pct', 0.0):<8.3f} "
+                  f"{int(row['N_transits_needed']):<7} "
                   f"{feas}")
-        print("="*78)
+        print("="*94)

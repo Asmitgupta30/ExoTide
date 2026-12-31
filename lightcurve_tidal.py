@@ -148,9 +148,11 @@ class LightcurveTidalAnalyser:
         Measures the lag at which the lightcurve best correlates with itself.
         """
         dt      = float(np.median(np.diff(time)))
-        acf     = np.correlate(flux - np.mean(flux),
-                               flux - np.mean(flux), mode="full")
+        centered = flux - np.mean(flux)
+        acf     = np.correlate(centered, centered, mode="full")
         acf     = acf[len(acf)//2:]
+        if acf[0] <= 0:
+            return {"P_rot_days": np.nan, "method": "ACF", "error": "Zero variance flux"}
         acf     = acf / acf[0]
         lags    = np.arange(len(acf)) * dt
 
@@ -222,13 +224,22 @@ class LightcurveTidalAnalyser:
         }
 
     def print_report(self, state):
+        p_rot = state.get("P_rot_days")
+        p_orb = state.get("P_orb_days")
+        ratio = state.get("ratio")
+        p_rot_s = f"{p_rot:.3f} days" if isinstance(p_rot, (int, float)) and np.isfinite(p_rot) else "N/A"
+        p_orb_s = f"{p_orb:.3f} days" if isinstance(p_orb, (int, float)) and np.isfinite(p_orb) else "N/A"
+        ratio_s = f"{ratio:.4f}" if isinstance(ratio, (int, float)) and np.isfinite(ratio) else "N/A"
+        locked = state.get("is_locked")
+        locked_s = "YES" if locked is True else ("NO" if locked is False else "UNKNOWN")
+
         print("\n" + "="*60)
         print("  LIGHTCURVE TIDAL LOCKING ASSESSMENT")
         print("="*60)
-        print(f"  P_rot:          {state.get('P_rot_days', 'N/A'):.3f} days")
-        print(f"  P_orb:          {state.get('P_orb_days', 'N/A'):.3f} days")
-        print(f"  P_rot / P_orb:  {state.get('ratio', 'N/A'):.4f}")
-        print(f"  Locked:         {'YES' if state.get('is_locked') else 'NO'}")
+        print(f"  P_rot:          {p_rot_s}")
+        print(f"  P_orb:          {p_orb_s}")
+        print(f"  P_rot / P_orb:  {ratio_s}")
+        print(f"  Locked:         {locked_s}")
         print(f"  Assessment:")
         print(f"    {state.get('description', '')}")
         print("="*60)

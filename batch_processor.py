@@ -31,11 +31,18 @@ try:
 except ImportError:
     HAS_PANDAS = False
 
-from module_2_tidal_rotation.rotation_analyser import RotationAnalyser
-from module_2_tidal_rotation.rm_solver import (
-    RMSolverMCMC, RMSolverMCMCExtended,
-    estimate_v_sin_i, estimate_geometric_params
-)
+try:
+    from .rotation_analyser import RotationAnalyser
+    from .rm_solver import (
+        RMSolverMCMC, RMSolverMCMCExtended,
+        estimate_v_sin_i, estimate_geometric_params
+    )
+except ImportError:
+    from rotation_analyser import RotationAnalyser
+    from rm_solver import (
+        RMSolverMCMC, RMSolverMCMCExtended,
+        estimate_v_sin_i, estimate_geometric_params
+    )
 
 # Physical constants
 G      = 6.674e-11
@@ -130,15 +137,8 @@ class BatchTidalProcessor:
         ptype   = str(row["planet_type"])
         pname   = str(row["planet_name"])
 
-        # Derive radius from Chen & Kipping (already in RotationAnalyser)
-        # We call sync_timescale with M_planet_Mearth so it skips the M-R law
-        # for mass, but we still need radius — derive it here
-        if ME < 1.23**( 1/0.55) * 1.008**(1/0.55):
-            R_earth = 1.008 * (ME)**(0.55)
-        elif ME < (14.26 / 0.808)**(1/0.589):
-            R_earth = 0.808 * (ME)**(0.589)
-        else:
-            R_earth = max(1.0, ME * 0.02)   # rough fallback
+        # Derive radius from Chen & Kipping (2017) via RotationAnalyser
+        R_earth = self.ra.radius_from_mass(ME)
 
         P_days = self.kepler_period_days(a, Mstar)
 
@@ -174,19 +174,27 @@ class BatchTidalProcessor:
         # age/tau bounds from measurement errors
         rat_lo  = age / tau_hi if tau_hi > 0 else 0.0
         rat_hi  = age / tau_lo if tau_lo > 0 else float("inf")
-        log_lo  = math.log10(max(rat_lo, 1e-9))
-        log_hi  = math.log10(max(rat_hi, 1e-9))
+        log_lo  = math.log10(max(rat_lo, 1e-30))
+        log_hi  = math.log10(max(rat_hi, 1e-30))
 
         # Q-model bounds: Q spans 1 dex -> tau spans 1 dex -> ratio spans 1 dex
-        log_rat = math.log10(max(age_to_tau, 1e-9))
+        log_rat = math.log10(max(age_to_tau, 1e-30))
         log_Q_lo = log_rat - 1.0   # lower age/tau (larger tau, larger Q)
         log_Q_hi = log_rat + 1.0   # upper age/tau (smaller tau, smaller Q)
 
         dv = self.predict_wind_delta_v(a, Mstar, R_earth, is_locked)
 
         # Doppler decomposition: axial rotation vs super-rotation jet
-        P_rot_days = state["pseudo_sync"]["P_rotation_days"]
-        Teff       = float(row.get("Teff_K", 5500))
+        # - Circular 1:1 locked (is_locked and e < 0.01): P_rot = P_orb -> dv_rot_excess = 0
+        # - Eccentric pseudo-sync locked (is_locked and e >= 0.01): P_rot = P_ps
+        # - Free rotator (not is_locked): retains primordial Solar-System-like spin
+        if is_locked:
+            P_rot_days = P_days if abs(ecc) < 0.01 else state["pseudo_sync"]["P_rotation_days"]
+        else:
+            free_spin_days = {"rocky": 1.0, "ice_giant": 0.70, "gas_giant": 0.42}
+            P_rot_days = free_spin_days.get(ptype, 1.0)
+        teff_raw   = row.get("Teff_K", 5500.0)
+        Teff       = 5500.0 if (teff_raw is None or not np.isfinite(float(teff_raw))) else float(teff_raw)
         dcomp = self.ra.decompose_doppler_signal(
             a, Mstar, R_earth,
             P_rot_days=P_rot_days,
@@ -208,13 +216,13 @@ class BatchTidalProcessor:
             "system_age_gyr":          age,
             "P_orb_days":              round(P_days, 4),
             "planet_type":             ptype,
-            "tau_sync_Gyr":            round(tau_gyr, 6),
-            "tau_sync_Gyr_lo":         round(tau_lo, 6),
-            "tau_sync_Gyr_hi":         round(tau_hi, 6),
+            "tau_sync_Gyr":            float(tau_gyr),
+            "tau_sync_Gyr_lo":         float(tau_lo),
+            "tau_sync_Gyr_hi":         float(tau_hi),
             "frac_err_meas":           round(frac_e, 3),
-            "age_to_tau":              round(age_to_tau, 4),
-            "age_to_tau_lo":           round(rat_lo, 4),
-            "age_to_tau_hi":           round(rat_hi, 4),
+            "age_to_tau":              float(age_to_tau),
+            "age_to_tau_lo":           float(rat_lo),
+            "age_to_tau_hi":           float(rat_hi),
             "log10_age_to_tau":        round(log_rat, 4),
             "log10_age_to_tau_meas_lo": round(log_lo, 4),
             "log10_age_to_tau_meas_hi": round(log_hi, 4),
@@ -279,7 +287,9 @@ class BatchTidalProcessor:
     # ── Save ──────────────────────────────────────────────────────────────
     @staticmethod
     def save(df: "pd.DataFrame", csv_path: str):
-        os.makedirs(os.path.dirname(csv_path), exist_ok=True)
+        parent = os.path.dirname(csv_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         df.to_csv(csv_path, index=False)
         print(f"  Batch results saved: {csv_path}")
         locked = df["is_locked"].sum() if "is_locked" in df.columns else "?"
@@ -309,19 +319,22 @@ class BatchTidalProcessor:
         -------
         pd.DataFrame  Input df_batch with added RM result columns
         """
-        import module_2_tidal_rotation.plots as plots
-
         rv_dir  = os.path.join(out_dir, "rv_anomaly")
         os.makedirs(rv_dir, exist_ok=True)
 
-        # Force non-interactive backend so savefig() works in notebooks/batch
+        # Force non-interactive backend before importing plots/pyplot
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as _plt
-        import module_2_tidal_rotation.plots as plots
+        try:
+            from . import plots
+        except ImportError:
+            import plots
 
-        # MCMC defaults: extended=True -> rigorous 10k steps / 64 walkers
-        #               extended=False -> fast 2k steps / 32 walkers
+        rng = np.random.default_rng(42)
+
+        # MCMC defaults: extended=True -> 64 walkers, >=30% burn-in, thin=15
+        #               extended=False -> 32 walkers, caller nsteps (default 500), thin=10
         if extended:
             _nwalkers = 64
             _nsteps   = nsteps   # caller sets 10000
@@ -348,7 +361,8 @@ class BatchTidalProcessor:
                 Mstar  = float(row["M_star_Msun"])
                 R_p    = float(row["R_planet_Rearth"])
                 P_days = float(row["P_orb_days"])
-                Teff   = float(row.get("Teff_K", 5500))
+                teff_raw  = row.get("Teff_K", 5500.0)
+                Teff      = 5500.0 if (teff_raw is None or not np.isfinite(float(teff_raw))) else float(teff_raw)
 
                 # Geometric params from stellar mass + planet size
                 geom      = estimate_geometric_params(R_p, Mstar, a)
@@ -372,19 +386,19 @@ class BatchTidalProcessor:
                 t0     = 0.0
 
                 # Draw a small random spin-orbit angle (HWO targets mostly aligned)
-                lam_true = np.radians(np.random.uniform(-20, 20))
+                lam_true = np.radians(rng.uniform(-20, 20))
                 rv_true  = RMSolverMCMC.ohta_rm_profile(
                     t_rv, t0, P_days, v_si_true, lam_true, p_r, a_r, b_init
                 )
 
-                # 8% noise -> SNR ~12 at peak (much better than 18%)
+                # 8% noise -> SNR ~12 at peak
                 sig_amp    = max(float(np.max(np.abs(rv_true))), 0.003)
                 base_noise = sig_amp * 0.08
                 # Heteroscedastic: slightly larger errors at ingress/egress edges
                 t_abs  = np.abs(t_rv)
                 noise_scale = 1.0 + 0.4 * np.exp(-((t_abs - t_lim)**2) / (0.1*t_lim)**2)
                 rv_err = base_noise * noise_scale
-                rv_obs = rv_true + np.random.normal(0, rv_err)
+                rv_obs = rv_true + rng.normal(0, rv_err)
 
                 # Run MCMC
                 if extended:

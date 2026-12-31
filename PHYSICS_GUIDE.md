@@ -60,7 +60,7 @@ Integrating dL/dt = T, where L = xi * M_p * R_p^2 * omega is the rotational angu
 momentum (xi = 0.33 for rocky, 0.25 for gas/ice giant — the moment of inertia factor):
 
 ```
-tau_sync = (2*pi*xi/9) * omega_0 * M_p * Q * a^6
+tau_sync = (4*xi/9) * omega_0 * M_p * Q * a^6
            / (G * k2 * M_*^2 * R_p^3)
 ```
 
@@ -85,9 +85,9 @@ by 10^6. This is why:
 - HD 219134 b at 0.038 AU → locked in < 1 Myr
 - HD 10700 f at 1.33 AU → NOT locked even after 5.8 Gyr
 
-Our empirical fit found alpha = -6.87 ± 0.20 for log(age/tau) vs log(a). Theory predicts
--6. The slight steepening is consistent with the spread in stellar masses and Q values across
-the sample.
+Our empirical fit (all 70 HWO targets) found alpha = -7.22 ± 0.15 for log(age/tau) vs log(a). Theory predicts
+-6. The slight steepening is consistent with the spread in stellar masses, ages, and Q values across
+the sample (rocky-only 2D fit at fixed Q=100 gives alpha = -5.79 ± 0.27, beta = +1.73 ± 0.81).
 
 ### 2.4 The Q-k2 Uncertainty Problem
 
@@ -130,7 +130,7 @@ This is **Hut (1981), Eq. 42**.
 ### 3.2 Practical Implications
 
 For Earth's eccentricity (e=0.017): P_ps/P_orb ≈ 1.0002 (essentially locked).
-For HD 3651 b (e=0.645): P_ps/P_orb ≈ 0.42 (rotates 2.4x faster than orbital period!).
+For HD 3651 b (e=0.645): omega_ps/n ≈ 4.96, so P_ps/P_orb ≈ 0.20 (rotates ~5x faster than orbital period!).
 
 Mercury is a special case — it settled into a **3:2 spin-orbit resonance** rather than 1:1
 or pseudo-sync. This is discussed next.
@@ -148,7 +148,7 @@ time-varying component that can "trap" the spin at these resonances before reach
 The capture probability into a resonance increases with eccentricity. Mercury has e=0.206 and
 was captured into 3:2 (spins 3 times per 2 orbits) before reaching synchronous rotation.
 
-Our code tests resonances 3:2, 5:2, 2:1, 5:3 using:
+Our code tests resonances 1:1, 3:2, 2:1, 5:2, 3:1, and 1:2 using:
 
 ```
 |P_rot / P_orb - p/q| < tolerance
@@ -185,7 +185,7 @@ x_c(t) = a/R_* * sin(2*pi*(t-t0)/P)       [planet x-position in sky plane]
 y_c    = b                                  [impact parameter, fixed]
 x_rot  = x_c * cos(lambda) - y_c * sin(lambda)   [rotated by spin-orbit angle]
 
-DeltaRV(t) = v_sin_i * x_rot * (Rp/R*)^2 * edge_damp(t)
+DeltaRV(t) = -v_sin_i * x_rot * (Rp/R*)^2 * edge_damp(t)
 ```
 
 where `edge_damp` smooths the ingress/egress when only part of the planet overlaps the disk.
@@ -383,22 +383,22 @@ using ordinary least squares on the batch results. This is a 2D plane fit in log
 ### 10.2 What the 1D Fits Show
 
 **1D fit: log(age/tau) vs log(a)**
-- alpha = -6.87 ± 0.20
+- alpha = -7.22 ± 0.15
 - Theory (Gladman): alpha = -6
-- Pearson r = -0.97 → almost perfect anti-correlation
+- Pearson r = -0.986 → almost perfect anti-correlation
 
 **1D fit: log(age/tau) vs log(R)**
-- beta = -7.72 ± 0.99
+- beta = -10.16 ± 1.16
 - Theory (for fixed a): beta should be +3 (larger R_p → smaller tau → larger age/tau)
 - But we get NEGATIVE beta! Why?
 
 **The confounding variable explanation:**
-The 1D beta is contaminated because larger planets (gas giants, R ~ 10-15 R_Earth) are
-systematically at LARGER orbital distances (a > 2 AU) in our sample. Distance dominates
-via the a^6 factor, making age/tau small for large-R planets. After controlling for a
-in the 2D fit, beta becomes -0.22 (near zero), which means R_p has almost no residual
-predictive power once a is known. This is physically expected — the a^6 dependence
-completely dominates over the R_p^3 dependence for this population.
+The 1D beta is contaminated because larger planets (gas giants, R ~ 12–14 R_Earth, Q=10^5) are
+systematically at LARGER orbital distances (a > 1 AU) in our sample. Distance dominates
+via the a^6 factor (alongside the 10^3× jump in Q), making age/tau small for large-R planets.
+In the full 70-planet 2D fit, beta is -1.59 ± 0.34 (still shifted by the Q jump across planet types).
+Fitting the homogeneous rocky subset alone (fixed Q=100, n=23) recovers alpha = -5.79 ± 0.27 and
+beta = +1.73 ± 0.81 — positive and consistent with Gladman (1996).
 
 ### 10.3 Confidence Bands
 
@@ -530,7 +530,7 @@ and elliptical 2D contours indicate good convergence.
 
 ### What Result Is Potentially Publishable
 
-1. **Empirical scaling law**: alpha = -6.87 ± 0.20 vs Gladman theory -6. A paper comparing
+1. **Empirical scaling law**: alpha = -7.22 ± 0.15 across all 70 targets (rocky-only 2D fit: alpha = -5.79 ± 0.27, beta = +1.73 ± 0.81) vs Gladman theory -6 and +3. A paper comparing
    empirical tidal locking rates across the HWO target list to theoretical predictions,
    discussing Q-factor constraints, would be suitable for A&A or AJ.
 
@@ -565,8 +565,8 @@ and elliptical 2D contours indicate good convergence.
 | xi_gas | 0.25 | Moment of inertia factor, gas/ice giants |
 | Q_rocky | 100 (fiducial) | Tidal quality factor, rocky (range: 10–10000) |
 | k2_rocky | 0.299 (Earth) | Love number degree 2, rocky |
-| Q_gas | 10000 (fiducial) | Tidal quality factor, gas giants (range: 10^4–10^6) |
-| k2_gas | 0.5 | Love number degree 2, gas giants |
+| Q_gas | 100000 (fiducial) | Tidal quality factor, gas giants (range: 10^4–10^6) |
+| k2_gas | 0.37 | Love number degree 2, gas giants |
 
 ---
 

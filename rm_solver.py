@@ -107,7 +107,9 @@ class RMSolverMCMC:
             edge_damp = np.clip(
                 (1.0 + p_ratio - z[in_transit]) / (2.0 * p_ratio), 0.0, 1.0
             )
-            anomaly[in_transit] = (v_sin_i * x_rot[in_transit]
+            # Negative sign: blocking the approaching (blueshifted, x_rot < 0)
+            # limb produces a net REDSHIFT (+RV anomaly) in integrated starlight.
+            anomaly[in_transit] = (-v_sin_i * x_rot[in_transit]
                                    * blocked_frac * edge_damp)
         return anomaly
 
@@ -176,6 +178,8 @@ class RMSolverMCMC:
 
         ndim = 2
         pos  = initial + 1e-3 * np.random.randn(self.nwalkers, ndim)
+        pos[:, 0] = np.clip(pos[:, 0], 1e-4, 199.99)
+        pos[:, 1] = np.clip(pos[:, 1], -np.pi + 1e-4, np.pi - 1e-4)
 
         sampler = emcee.EnsembleSampler(
             self.nwalkers, ndim, self._log_probability,
@@ -388,8 +392,10 @@ class RMSolverMCMCExtended(RMSolverMCMC):
 
         ndim = 4
         pos  = init + 1e-3 * np.random.randn(self.nwalkers, ndim)
-        # Clip b walkers to [0, 0.98]
-        pos[:, 2] = np.clip(pos[:, 2], 0.0, 0.98)
+        # Clip walkers strictly inside prior bounds
+        pos[:, 0] = np.clip(pos[:, 0], 1e-4, 199.99)
+        pos[:, 1] = np.clip(pos[:, 1], -np.pi + 1e-4, np.pi - 1e-4)
+        pos[:, 2] = np.clip(pos[:, 2], 0.0, 0.989)
 
         sampler = emcee.EnsembleSampler(
             self.nwalkers, ndim, self._log_prob_ext,
@@ -408,6 +414,7 @@ class RMSolverMCMCExtended(RMSolverMCMC):
                 "median":    float(med),
                 "lower_err": float(med - lo),
                 "upper_err": float(hi - med),
+                "samples":   flat[:, i],
             }
 
         results["lambda_deg"] = {

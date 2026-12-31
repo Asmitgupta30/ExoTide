@@ -171,7 +171,8 @@ class CorrelationAnalyser:
         """
         mask = (df["log10_age_to_tau"].notna()
                 & np.isfinite(df["log10_age_to_tau"])
-                & np.isfinite(np.log10(df["R_planet_Rearth"].values.astype(float))))
+                & (df["R_planet_Rearth"].astype(float) > 0)
+                & (df["a_AU"].astype(float) > 0))
         sub  = df[mask]
 
         log_a   = np.log10(sub["a_AU"].values.astype(float))
@@ -278,12 +279,18 @@ class CorrelationAnalyser:
         for _, row in sub.iterrows():
             locked_str = "\\checkmark" if row.get("is_locked") else "---"
             frac = row.get("locked_fraction_Qk2", float("nan"))
-            frac_str = f"{frac:.0%}" if not math.isnan(frac) else "---"
-            dv   = row.get("predicted_delta_v_kms", 0.0)
+            try:
+                frac_f = float(frac)
+                frac_str = f"{frac_f:.0%}" if not math.isnan(frac_f) else "---"
+            except (TypeError, ValueError):
+                frac_str = "---"
+            dv_raw = row.get("predicted_delta_v_kms", 0.0)
+            dv = float(dv_raw) if dv_raw is not None and not math.isnan(float(dv_raw)) else 0.0
             dv_str = f"{dv:.2f}" if dv > 0.001 else "0"
-            tau  = row.get("tau_sync_Gyr", float("nan"))
-            rat  = row.get("age_to_tau", float("nan"))
-            print(f"{row['planet_name']:20s} & "
+            tau  = float(row.get("tau_sync_Gyr", float("nan")))
+            rat  = float(row.get("age_to_tau", float("nan")))
+            pname_tex = str(row["planet_name"]).replace("_", r"\_")
+            print(f"{pname_tex:20s} & "
                   f"{row['a_AU']:.4f} & "
                   f"{row['R_planet_Rearth']:.2f} & "
                   f"{tau:.2g} & "
@@ -347,14 +354,27 @@ class CorrelationAnalyser:
         fit_a    = self.fit_vs_distance(df_fit)
         fit_R    = self.fit_vs_radius(df_fit)
         fit_2d   = self.fit_2d_surface(df_fit)
-        boundary = self.locking_boundary(fit_2d)
+        # Compute locking boundary on the homogeneous rocky class (fixed Q=100)
+        # when available so mixing Q=100 rocky worlds with Q=1e5 gas giants does
+        # not invert the physical slope a*(R).
+        df_rocky = df_fit[df_fit["planet_type"] == "rocky"]
+        if len(df_rocky) >= 6:
+            fit_2d_bnd = self.fit_2d_surface(df_rocky)
+            boundary   = self.locking_boundary(fit_2d_bnd)
+            if boundary:
+                boundary["label"] = "Rocky empirical boundary (Q=100)"
+        else:
+            boundary = self.locking_boundary(fit_2d)
         wind     = self.wind_correlation(df_fit)
 
         self.print_summary(fit_a, fit_R, fit_2d, boundary)
 
         if plot_dir:
             try:
-                import module_2_tidal_rotation.plots as plots
+                try:
+                    from . import plots
+                except ImportError:
+                    import plots
                 os.makedirs(plot_dir, exist_ok=True)
 
                 plots.plot_batch_locking_map(

@@ -86,7 +86,7 @@ In this work, we develop an end-to-end framework to analyze the tidal states of 
 \subsection{Tidal Synchronization Timescale}
 Every massive body raises a tidal bulge on nearby bodies. If a planet spins faster than it orbits, the tidal bulge runs ahead of the star-planet line. The star's gravity pulls this leading bulge backward, applying a torque that slows the planet's spin until it matches the orbital period (tidal locking). We estimate the tidal synchronization timescale ($\tau_{\text{sync}}$) following \citet{Gladman1996}:
 \begin{equation}
-    \tau_{\text{sync}} \approx \frac{2\pi \xi}{9} \omega_0 \frac{M_p Q a^6}{G k_2 M_*^2 R_p^3}
+    \tau_{\text{sync}} \approx \frac{4 \xi}{9} \omega_0 \frac{M_p Q a^6}{G k_2 M_*^2 R_p^3}
 \end{equation}
 where $a$ is the semi-major axis, $M_p, R_p$ are planetary mass and radius, $M_*$ is stellar mass, $Q$ is the specific tidal dissipation function, and $k_2$ is the Love number. 
 
@@ -97,7 +97,7 @@ For an eccentric orbit, the orbital angular velocity varies, peaking at pericent
 \begin{equation}
     \frac{\omega_{\text{ps}}}{n} = \frac{1 + \frac{15}{2}e^2 + \frac{45}{8}e^4 + \frac{5}{16}e^6}{(1-e^2)^{3/2} \left(1 + 3e^2 + \frac{3}{8}e^4\right)}
 \end{equation}
-For highly eccentric planets like HD 3651 b ($e=0.645$), the planet rotates approximately 2.4 times faster than its orbital period.
+For highly eccentric planets like HD 3651 b ($e=0.645$), the planet rotates approximately 4.96 times faster than its orbital period ($P_{\text{ps}}/P_{\text{orb}} \approx 0.202$).
 
 \section{Observational Signatures}
 \label{sec:obs}
@@ -105,7 +105,7 @@ For highly eccentric planets like HD 3651 b ($e=0.645$), the planet rotates appr
 \subsection{The Rossiter-McLaughlin Effect}
 When a planet transits its star, it sequentially blocks the approaching (blueshifted) and receding (redshifted) stellar limbs, creating an anomalous radial velocity (RV) signal. The kinematic approximation of the RV anomaly is \citep{Ohta2005}:
 \begin{equation}
-    \Delta \text{RV}(t) = v \sin i \cdot x_{\text{rot}}(t) \cdot \left(\frac{R_p}{R_*}\right)^2 \cdot \text{edge\_damp}(t)
+    \Delta \text{RV}(t) = -v \sin i \cdot x_{\text{rot}}(t) \cdot \left(\frac{R_p}{R_*}\right)^2 \cdot \text{edge\_damp}(t)
 \end{equation}
 where $x_{\text{rot}}$ is the planet's position mapped onto the stellar rotation axis. The shape of the RM anomaly directly yields the spin-orbit angle ($\lambda$), which is essential for understanding the planet's migration and tidal history. 
 
@@ -153,9 +153,9 @@ Our computational pipeline automatically generates a comprehensive suite of diag
 % \label{fig:empirical_fit}
 % \end{figure}
 
-We fitted the population data to a multi-dimensional power law: $\log_{10}(\text{Age}/\tau) = C + \alpha \log_{10}(a) + \beta \log_{10}(R_p)$. For the semi-major axis dependence, we recover $\alpha_{1D} = -6.87 \pm 0.20$, closely matching the theoretical Gladman prediction of $-6$. 
+We fitted the population data (all 70 targets) to a multi-dimensional power law: $\log_{10}(\text{Age}/\tau) = C + \alpha \log_{10}(a) + \beta \log_{10}(R_p)$. For the semi-major axis dependence, we recover $\alpha_{1D} = -7.22 \pm 0.15$ ($r_{\rm Pearson} = -0.986$), closely matching the theoretical Gladman prediction of $-6$.
 
-However, the 1D marginal fit for planetary radius yields a strongly negative slope ($\beta_{1D} = -7.72 \pm 0.99$), contradicting the theoretical expectation of $+3$. This is a severe selection effect: gas giants ($R_p \sim 10 R_\oplus$) in the current detection sample are systematically located at larger orbital distances ($a > 1$ AU). Because the dependence on semi-major axis ($a^6$) overwhelms the radius dependence ($R_p^3$), the 1D marginalization aliases the distance correlation into the radius dimension. A 2D partial fit holding $a$ constant recovers a near-zero $\beta$, highlighting the necessity of multivariate analysis in population studies.
+However, the 1D marginal fit for planetary radius yields a strongly negative slope ($\beta_{1D} = -10.16 \pm 1.16$), contradicting the theoretical expectation of $+3$. This is a severe selection effect compounded by the jump in tidal quality factor ($Q = 10^2$ for rocky worlds vs.\ $Q = 10^5$ for gas giants): gas giants ($R_p \sim 12\text{--}14\,R_\oplus$) in the sample are systematically located at larger orbital distances ($a > 1$ AU). Because the dependence on semi-major axis ($a^6$) and $Q$ overwhelms the radius dependence ($R_p^3$), the full-sample 2D fit yields $\alpha = -6.65 \pm 0.18, \beta = -1.59 \pm 0.34$, whereas restricting the 2D fit to the homogeneous rocky subset (fixed $Q = 100$, $n = 23$) recovers $\alpha = -5.79 \pm 0.27$ and $\beta = +1.73 \pm 0.81$ — restoring the physically expected positive radius dependence.
 
 \subsection{MCMC Posteriors and RV Constraints}
 
@@ -213,7 +213,7 @@ We have developed a comprehensive numerical pipeline bridging the gap between th
 
 The true values of the tidal dissipation factor ($Q$) and the Love number ($k_2$) are highly uncertain for exoplanets. $Q$ is expected to range from $10$ to $500$ for rocky planets, and up to $10^6$ for gas giants. To ensure our tidal locking classifications are robust, we performed a 2D parameter space sensitivity analysis for each planet.
 
-For a given target, we compute the synchronization timescale $\tau_{\text{sync}}$ over a grid spanning $Q \in [10, 10^4]$ and $k_2 \in [0.1, 1.5]$. We then calculate the fraction of this parameter space where $\text{Age} > \tau_{\text{sync}}$ (i.e., the planet is locked). 
+For a given target, we compute the synchronization timescale $\tau_{\text{sync}}$ over a grid spanning $Q \in [10, 10^5]$ and $k_2 \in [0.05, 0.5]$. We then calculate the fraction of this parameter space where $\text{Age} > \tau_{\text{sync}}$ (i.e., the planet is locked). 
 
 Planets deep within the tidal locking regime (e.g., $a \sim 0.05$ AU) remain locked across 100\% of the physically plausible $(Q, k_2)$ space, as the $a^6$ dependence overwhelms the uncertainty in $Q$. Conversely, planets at large orbital distances ($a > 1$ AU) yield a 0\% locking fraction. The sensitivity dashboard generated by our pipeline demonstrates that despite order-of-magnitude uncertainties in internal planetary structure, the binary classification of "locked" versus "free" remains highly robust for the majority of the Habitable Worlds Observatory target sample.
 

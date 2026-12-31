@@ -56,23 +56,50 @@ class RotationAnalyser:
 
     # ------------------------------------------------------------------
     @staticmethod
-    def _mass_from_radius(R_earth):
-        """Chen & Kipping (2017) mass-radius relation."""
-        if R_earth < 1.23:
-            return (R_earth / 1.008) ** (1.0 / 0.55) * M_EARTH
-        elif R_earth < 14.26:
-            return (R_earth / 0.808) ** (1.0 / 0.589) * M_EARTH
+    def radius_from_mass(M_earth):
+        """
+        Chen & Kipping (2017) broken power-law mass-to-radius relation.
+
+        Regimes (continuous at 2.04 M_Earth and 131.6 M_Earth):
+          - Terran    (M < 2.04 M_E):       R = 1.008 * M^0.279
+          - Neptunian (2.04 <= M < 131.6):  R = 0.808 * M^0.589
+          - Jovian    (M >= 131.6 M_E):     R = 17.74 * M^-0.044
+        """
+        if M_earth <= 0:
+            raise ValueError("M_earth must be positive.")
+        if M_earth < 2.04:
+            return float(1.008 * (M_earth ** 0.279))
+        elif M_earth < 131.6:
+            return float(0.808 * (M_earth ** 0.589))
         else:
-            return (R_earth / 17.74) ** (1.0 / -0.044) * M_EARTH
+            return float(17.74 * (M_earth ** -0.044))
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _mass_from_radius(R_earth):
+        """
+        Chen & Kipping (2017) inverse radius-to-mass relation.
+
+        Note: In the Jovian regime (R >= 14.26 R_E), the M-R relation flattens
+        due to electron degeneracy and is non-invertible; we clamp to a
+        1 M_Jup baseline (317.83 M_Earth) rather than extrapolating the
+        negative Jovian exponent.
+        """
+        if R_earth < 1.23:
+            return ((R_earth / 1.008) ** (1.0 / 0.279)) * M_EARTH
+        elif R_earth < 14.26:
+            return ((R_earth / 0.808) ** (1.0 / 0.589)) * M_EARTH
+        else:
+            return 317.83 * M_EARTH
 
     # ------------------------------------------------------------------
     def sync_timescale(self, a_AU, M_star_Msun, R_planet_Rearth,
                        eccentricity=0.0, planet_type="rocky",
                        Q=None, k2=None, M_planet_Mearth=None):
         """
-        Gladman (1996) synchronization timescale.
+        Gladman (1996) / Peale (1977) synchronization timescale.
 
-        tau_sync = (2*pi*xi/9) * omega0 * M_p * Q * a^6
+        tau_sync = (4*xi/9) * omega0 * M_p * Q * a^6
                    / (G * k2 * M_*^2 * R_p^3)
 
         where xi = 0.33 (rocky) or 0.25 (gas/ice giant).
@@ -91,7 +118,7 @@ class RotationAnalyser:
                 if M_planet_Mearth else self._mass_from_radius(R_planet_Rearth))
         xi   = 0.25 if planet_type in ("gas_giant", "ice_giant") else 0.33
 
-        tau_s = ((2 * np.pi * xi / 9.0)
+        tau_s = ((4.0 * xi / 9.0)
                  * OMEGA_EARTH * M_p * Q * a_m**6
                  / (G * k2 * M_s**2 * R_p**3))
 
@@ -189,6 +216,8 @@ class RotationAnalyser:
         dict  omega_ps, ratio_to_sync, P_rotation_days
         """
         e = eccentricity
+        if not (0.0 <= e < 1.0):
+            raise ValueError(f"Eccentricity must satisfy 0 <= e < 1, got {e}")
         numerator   = (1 + (15/2)*e**2 + (45/8)*e**4 + (5/16)*e**6)
         denominator = (1 + 3*e**2 + (3/8)*e**4) * (1 - e**2)**1.5
         ratio       = numerator / denominator
@@ -228,6 +257,10 @@ class RotationAnalyser:
             (3, 1, "3:1"),
             (1, 2, "1:2 (sub-synchronous)"),
         ]
+        if not np.isfinite(P_rotation_days) or P_rotation_days <= 0:
+            return []
+        if not np.isfinite(P_orbital_days) or P_orbital_days <= 0:
+            return []
         ratio = P_orbital_days / P_rotation_days
         matches = []
         for p, q, name in resonances:
@@ -245,7 +278,8 @@ class RotationAnalyser:
 
     # ------------------------------------------------------------------
     def sensitivity_grid(self, a_AU, M_star_Msun, R_planet_Rearth,
-                          system_age_gyr=5.0):
+                          system_age_gyr=5.0, planet_type="rocky",
+                          M_planet_Mearth=None):
         """
         Tidal locking probability over a grid of Q and k2 values.
 
@@ -260,6 +294,8 @@ class RotationAnalyser:
         for i, Q in enumerate(Q_vals):
             for j, k2 in enumerate(k2_vals):
                 tau = self.sync_timescale(a_AU, M_star_Msun, R_planet_Rearth,
+                                          planet_type=planet_type,
+                                          M_planet_Mearth=M_planet_Mearth,
                                           Q=Q, k2=k2)
                 ratio = system_age_gyr / tau["tau_sync_Gyr"]
                 grid[i, j] = ratio
@@ -270,6 +306,9 @@ class RotationAnalyser:
             "k2_values":      k2_vals,
             "age_to_tau_grid": grid,
             "locked_fraction": locked_fraction,
+            "planet_type":    planet_type,
+            "fiducial_Q":     TIDAL_Q.get(planet_type, 100),
+            "fiducial_k2":    LOVE_K2.get(planet_type, 0.299),
         }
 
     # ------------------------------------------------------------------
@@ -302,7 +341,9 @@ class RotationAnalyser:
         resonances = self.check_resonances(P_orbital_days, ps["P_rotation_days"])
 
         sensitivity = self.sensitivity_grid(a_AU, M_star_Msun, R_planet_Rearth,
-                                            system_age_gyr)
+                                            system_age_gyr=system_age_gyr,
+                                            planet_type=planet_type,
+                                            M_planet_Mearth=M_planet_Mearth)
 
         if locked:
             if abs(eccentricity) < 0.01:
@@ -419,11 +460,7 @@ class RotationAnalyser:
             T_eq_K            equilibrium temperature (K)
             snr_ratio         dv_rot_excess / dv_super  (which effect dominates)
         """
-        R_EARTH_M  = 6.371e6    # m
-        AU_M       = 1.496e11   # m
-        DAY_S      = 86400.0
-
-        R_p_m     = R_planet_Rearth * R_EARTH_M
+        R_p_m     = R_planet_Rearth * R_EARTH
         P_rot_s   = max(P_rot_days, 0.01) * DAY_S
         P_orb_s   = max(P_orb_days, 0.01) * DAY_S
 
@@ -438,7 +475,7 @@ class RotationAnalyser:
         # Equilibrium temperature (stellar irradiation model)
         R_star_Rsun = M_star_Msun ** 0.80
         R_star_m    = R_star_Rsun * 6.957e8
-        a_m         = a_AU * AU_M
+        a_m         = a_AU * AU
         T_eq        = Teff_K * np.sqrt(R_star_m / (2.0 * a_m)) * (1.0 - albedo)**0.25
 
         # Super-rotation scaling (Showman & Guillot 2002)
@@ -454,11 +491,11 @@ class RotationAnalyser:
             v_super *= 0.40   # sub-Neptune
         # else: gas giant, use full scaling
 
-        # Total detectable signal
-        if is_locked:
-            dv_total = v_super             # rotation excess ~ 0 when locked
-        else:
-            dv_total = dv_rot_kms + v_super
+        # Total detectable signal:
+        # For circular 1:1 locked planets (P_rot == P_orb), dv_rot_kms == 0.
+        # For pseudo-sync locked eccentric planets or free rotators, both
+        # spin excess (above 1:1 synchronous) and super-rotation contribute.
+        dv_total = dv_rot_kms + v_super
 
         # Which effect dominates?
         snr_ratio = dv_rot_kms / max(v_super, 1e-6)

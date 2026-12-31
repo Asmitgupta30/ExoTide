@@ -8,12 +8,16 @@ This module provides a complete analytical framework for determining whether an 
 
 | File | Description |
 |---|---|
-| `rotation_analyser.py` | Tidal sync timescale, pseudo-synchronous rotation (Hut 1981), resonance detection |
-| `rm_solver.py` | Rossiter-McLaughlin analytical model + MCMC posterior sampling |
+| `rotation_analyser.py` | Tidal sync timescale, pseudo-synchronous rotation (Hut 1981), resonance detection, Doppler decomposition |
+| `rm_solver.py` | Rossiter-McLaughlin analytical model + 2-param & 4-param MCMC posterior sampling |
 | `lightcurve_tidal.py` | Stellar rotation period extraction from photometric variability |
-| `synthetic_data.py` | Synthetic RV + transmission spectra for a non-locked planet demonstration |
-| `plots.py` | RM anomaly, transmission spectra, sensitivity heatmap, corner plots |
-| `run.py` | Jupyter-friendly entry point with TIDAL_MODE and RUN_SYNTHETIC switches |
+| `synthetic_data.py` | Synthetic RV + transmission spectra for locked vs. non-locked planet demonstrations |
+| `create_hwo_sheet.py` | Generates `hwo_targets.xlsx` (70 HWO priority targets) |
+| `batch_processor.py` | Population-level tidal locking, Doppler decomposition & batch RM MCMC |
+| `correlation_analysis.py` | Empirical 1D/2D power-law fits & LaTeX table generator |
+| `feasibility.py` | Atmospheric scale-height SNR & transit budget ranking (HWO/ELT/CRIRES+) |
+| `plots.py` | RM anomaly, transmission spectra, sensitivity heatmap, corner, locking map & feasibility plots |
+| `run.py` | Entry point with single-target (`EXOTIDE_BATCH=0`) and batch (`EXOTIDE_BATCH=1`) modes |
 
 ---
 
@@ -21,11 +25,11 @@ This module provides a complete analytical framework for determining whether an 
 
 Open `run.py` and configure the switches at the top. Then in Jupyter:
 
-    %run module_2_tidal_rotation/run.py
+    python run.py
 
-Or in terminal:
+Or for 70-planet batch mode (PowerShell / bash):
 
-    python module_2_tidal_rotation/run.py
+    $env:EXOTIDE_BATCH="1"; python run.py
 
 The key switches are:
 
@@ -106,7 +110,7 @@ In practice for a term project, we use the synthetic data generator in `syntheti
 
 The time required for tidal dissipation to force a planet into synchronous rotation is derived from the Gladman et al. (1996) formulation of the Goldreich and Soter (1966) tidal theory:
 
-    tau_sync = (2 * pi * xi / 9) * omega_0 * M_p * Q * a^6
+    tau_sync = (4 * xi / 9) * omega_0 * M_p * Q * a^6
                / (G * k2 * M_*^2 * R_p^3)
 
 where:
@@ -176,7 +180,7 @@ Rotated by the spin-orbit angle lambda:
 
 The local RV anomaly is proportional to the x_rot coordinate (the position along the stellar rotation axis), weighted by the fraction of disk area blocked:
 
-    delta_v(t) = v*sin(i) * x_rot(t) * (Rp/R_*)^2 * ingress_damping(t)
+    delta_v(t) = -v*sin(i) * x_rot(t) * (Rp/R_*)^2 * ingress_damping(t)
 
 MCMC samples the two-parameter space [v_sin_i, lambda] with:
 - Flat prior on v_sin_i in [0, 200] km/s

@@ -11,14 +11,22 @@ Provides:
   - Publication-quality tidal locking maps and RM anomaly plots
 """
 
-from .rotation_analyser import RotationAnalyser
-from .rm_solver import RMSolverMCMC
-from .lightcurve_tidal import LightcurveTidalAnalyser
-from .synthetic_data import SyntheticTidalDataset
+try:
+    from .rotation_analyser import RotationAnalyser
+    from .rm_solver import RMSolverMCMC, RMSolverMCMCExtended
+    from .lightcurve_tidal import LightcurveTidalAnalyser
+    from .synthetic_data import SyntheticTidalDataset, SyntheticLockedDataset
+except ImportError:
+    from rotation_analyser import RotationAnalyser
+    from rm_solver import RMSolverMCMC, RMSolverMCMCExtended
+    from lightcurve_tidal import LightcurveTidalAnalyser
+    from synthetic_data import SyntheticTidalDataset, SyntheticLockedDataset
 
 __all__ = [
     "RotationAnalyser",
     "RMSolverMCMC",
+    "RMSolverMCMCExtended",
     "LightcurveTidalAnalyser",
     "SyntheticTidalDataset",
+    "SyntheticLockedDataset",
 ]

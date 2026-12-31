@@ -99,30 +99,30 @@ class SyntheticTidalDataset:
         rv = np.zeros(n_points)
 
         # RM anomaly contribution (planet blocking the spinning star)
-        # Blue-shifts then red-shifts as planet crosses the disk
-        # For this non-locked planet the RM is also asymmetric due to diff rotation
+        # Prograde aligned orbit (Ohta et al. 2005):
+        #   Ingress blocks approaching (blueshifted) limb -> positive RV anomaly (redshift)
+        #   Egress  blocks receding (redshifted) limb    -> negative RV anomaly (blueshift)
         for i, t in enumerate(t_hrs):
             if t_in_start <= t <= t_in_end:
-                # Ingress: planet moves across the blue-shifted (approaching) limb
                 frac = (t - t_in_start) / (t_in_end - t_in_start)
-                rv[i] = -0.8 * frac              # RM anomaly: blueshift
+                rv[i] = +0.8 * frac              # RM anomaly: redshift
             elif t_in_end < t < t_eg_start:
-                # Full transit: planet crossing star center — RM reversal
                 frac = (t - t_in_end) / (t_eg_start - t_in_end)
-                rv[i] = -0.8 + 1.6 * frac        # crosses zero → redshift
+                rv[i] = +0.8 - 1.6 * frac        # crosses zero -> blueshift
             elif t_eg_start <= t <= t_eg_end:
-                # Egress: planet crosses the red-shifted (receding) limb
                 frac = (t - t_eg_start) / (t_eg_end - t_eg_start)
-                rv[i] = 0.8 * (1 - frac)         # RM dies off
+                rv[i] = -0.8 * (1 - frac)        # RM dies off
 
-        # Add atmospheric wind shift:
-        # During ingress, the morning limb blows AWAY → additional redshift
-        # During egress, the evening limb blows TOWARD → additional blueshift
+        # Add atmospheric wind shift smoothly weighted across ingress/egress:
+        # During ingress, the morning limb blows AWAY -> additional redshift
+        # During egress, the evening limb blows TOWARD -> additional blueshift
         for i, t in enumerate(t_hrs):
             if t_in_start <= t <= t_in_end:
-                rv[i] += self.p["v_ingress_km_s"] * 0.4  # atmospheric redshift
+                frac = (t - t_in_start) / (t_in_end - t_in_start)
+                rv[i] += self.p["v_ingress_km_s"] * 0.4 * np.sin(np.pi * frac)
             elif t_eg_start <= t <= t_eg_end:
-                rv[i] += self.p["v_egress_km_s"] * 0.4   # atmospheric blueshift
+                frac = (t - t_eg_start) / (t_eg_end - t_eg_start)
+                rv[i] += self.p["v_egress_km_s"] * 0.4 * np.sin(np.pi * frac)
 
         # Measurement noise (variable per point)
         base_noise = self.p["v_err_km_s"]
@@ -176,8 +176,10 @@ class SyntheticTidalDataset:
         dl_in = line_center_nm * v_in / C_KMS   # positive → redshifted
         dl_eg = line_center_nm * v_eg / C_KMS   # negative → blueshifted
 
-        wavelengths = np.linspace(line_center_nm - 2.0, line_center_nm + 2.0, n_pixels)
-        sigma = 0.12   # line width in nm (instrumental + thermal broadening)
+        # High-resolution line-core window (R ~ 100,000) so the ~0.008 nm
+        # Doppler shift between morning and evening limbs is clearly resolved.
+        wavelengths = np.linspace(line_center_nm - 0.12, line_center_nm + 0.12, n_pixels)
+        sigma = 0.015   # line width in nm (thermal + rotational + instrumental)
 
         # Gaussian absorption line depth ~ 0.15
         def absorption_line(wl, center, depth=0.15):
@@ -186,9 +188,9 @@ class SyntheticTidalDataset:
         flux_in = absorption_line(wavelengths, line_center_nm + dl_in)
         flux_eg = absorption_line(wavelengths, line_center_nm + dl_eg)
 
-        # Add photon noise
-        flux_in += self.rng.normal(0, 0.008, n_pixels)
-        flux_eg += self.rng.normal(0, 0.008, n_pixels)
+        # Add coadded high-SNR photon noise
+        flux_in += self.rng.normal(0, 0.002, n_pixels)
+        flux_eg += self.rng.normal(0, 0.002, n_pixels)
 
         delta_v = v_in - v_eg   # total ingress-egress velocity separation
 
@@ -312,23 +314,27 @@ class SyntheticLockedDataset:
         rv    = np.zeros(n_points)
 
         # RM anomaly from stellar rotation (symmetric for lambda=0)
+        # Prograde aligned: ingress blocks blueshifted limb -> +RV (redshift);
+        # egress blocks redshifted limb -> -RV (blueshift).
         for i, t in enumerate(t_hrs):
             if t_in_start <= t <= t_in_end:
                 frac   = (t - t_in_start) / (t_in_end - t_in_start)
-                rv[i]  = -v_si * 0.4 * frac       # blueshift (approaching limb)
+                rv[i]  = +v_si * 0.4 * frac       # redshift (blocking approaching limb)
             elif t_in_end < t < t_eg_start:
                 frac   = (t - t_in_end) / (t_eg_start - t_in_end)
-                rv[i]  = -v_si * 0.4 + v_si * 0.8 * frac   # crosses zero
+                rv[i]  = +v_si * 0.4 - v_si * 0.8 * frac   # crosses zero
             elif t_eg_start <= t <= t_eg_end:
                 frac   = (t - t_eg_start) / (t_eg_end - t_eg_start)
-                rv[i]  = v_si * 0.4 * (1 - frac)  # redshift (receding limb)
+                rv[i]  = -v_si * 0.4 * (1 - frac) # blueshift (blocking receding limb)
 
-        # Add small SYMMETRIC atmospheric shift (co-rotating -> nearly zero)
+        # Add small SYMMETRIC atmospheric shift (smoothly tapered across ingress/egress)
         for i, t in enumerate(t_hrs):
             if t_in_start <= t <= t_in_end:
-                rv[i] += self.p["v_ingress_km_s"] * 0.4   # +0.04 km/s
+                frac = (t - t_in_start) / (t_in_end - t_in_start)
+                rv[i] += self.p["v_ingress_km_s"] * 0.4 * np.sin(np.pi * frac)
             elif t_eg_start <= t <= t_eg_end:
-                rv[i] += self.p["v_egress_km_s"] * 0.4    # -0.04 km/s
+                frac = (t - t_eg_start) / (t_eg_end - t_eg_start)
+                rv[i] += self.p["v_egress_km_s"] * 0.4 * np.sin(np.pi * frac)
 
         rv_true = rv.copy()
         base_noise = self.p["v_err_km_s"]
@@ -377,8 +383,9 @@ class SyntheticLockedDataset:
         dl_in = line_center_nm * v_in / C_KMS
         dl_eg = line_center_nm * v_eg / C_KMS
 
-        wavelengths = np.linspace(line_center_nm - 2.0, line_center_nm + 2.0, n_pixels)
-        sigma = 0.12
+        # Match high-resolution line-core window to SyntheticTidalDataset
+        wavelengths = np.linspace(line_center_nm - 0.12, line_center_nm + 0.12, n_pixels)
+        sigma = 0.015
 
         def absorption_line(wl, center, depth=0.15):
             return 1.0 - depth * np.exp(-0.5 * ((wl - center) / sigma)**2)
@@ -386,8 +393,8 @@ class SyntheticLockedDataset:
         flux_in = absorption_line(wavelengths, line_center_nm + dl_in)
         flux_eg = absorption_line(wavelengths, line_center_nm + dl_eg)
 
-        flux_in += self.rng.normal(0, 0.008, n_pixels)
-        flux_eg += self.rng.normal(0, 0.008, n_pixels)
+        flux_in += self.rng.normal(0, 0.002, n_pixels)
+        flux_eg += self.rng.normal(0, 0.002, n_pixels)
 
         delta_v = v_in - v_eg   # ~0.2 km/s (nearly zero)
 
